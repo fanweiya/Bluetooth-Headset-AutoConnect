@@ -1,0 +1,77 @@
+name: 发布 Windows 版
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已推送的正式版本标签（例如 v2.1.0）
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+      EXE: BluetoothHeadsetAutoConnect.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 核对标签和源码
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw '版本标签格式有误' }
+          $ref = "refs/tags/$env:TAG"
+          git merge-base --is-ancestor $ref HEAD
+          git switch --detach $ref
+          $pkg = (cargo metadata --offline --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0]
+          if ("v$($pkg.version)" -cne $env:TAG) { throw '源码版本与标签不符' }
+
+      - name: 测试并编译
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $env:CARGO_ENCODED_RUSTFLAGS = @(
+            '-Ctarget-feature=+crt-static'
+            "--remap-path-prefix=$cargoHome=cargo"
+            "--remap-path-prefix=$PWD=src"
+            '-Clink-arg=/Brepro'
+          ) -join [char]31
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --release --locked --all-targets -- -D warnings
+          cargo +stable test --release --locked
+          cargo +stable build --release --locked
+
+      - name: 核对文件版本并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $exe = Get-Item -LiteralPath "target\release\$env:EXE"
+          if ("v$($exe.VersionInfo.FileVersion)" -cne $env:TAG) { throw '程序版本与标签不符' }
+          $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  $env:EXE" | Set-Content -Encoding utf8NoBOM "$env:EXE.sha256"
+          $changes = (Get-Content CHANGELOG.md -Raw) -split '(?m)^## '
+          $notes = $changes | Where-Object { $_.StartsWith("$env:TAG`n") -or $_.StartsWith("$env:TAG`r`n") }
+          if (!$notes) { throw '缺少该版本的更新记录' }
+          @(
+            '在 Windows 中配对一次耳机，运行 **BluetoothHeadsetAutoConnect.exe**，右击托盘图标勾选常用耳机和「开机自启」。下次拿出耳机时，程序会自动尝试重连。'
+            ''
+            '### 本次更新'
+            ''
+            $notes.Substring($env:TAG.Length).Trim()
+            ''
+            '### SHA-256'
+            ''
+            ('`' + $sha + '`')
+          ) | Set-Content -Encoding utf8NoBOM release-notes.md
+          gh release create $env:TAG $exe.FullName "$env:EXE.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --latest --title "蓝牙耳机自动连接 $env:TAG · Windows x64" --notes-file release-notes.md
