@@ -1,15 +1,17 @@
 [package]
-name = "fans-tray"
-version = "2.0.0"
+name = "bluetooth-headset-autoconnect"
+version = "2.1.0"
 edition = "2024"
+repository = "https://github.com/fanweiya/Bluetooth-Headset-AutoConnect"
 description = "多设备蓝牙耳机自动连接"
 publish = false
 
 [[bin]]
-name = "FansTray"
+name = "BluetoothHeadsetAutoConnect"
 path = "src/main.rs"
 
 [dependencies]
+serde_json = "1"
 windows-registry = "0.6"
 windows = { version = "0.62.2", features = [
     "Win32_Devices_Bluetooth",
@@ -17,7 +19,10 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Media_KernelStreaming",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",

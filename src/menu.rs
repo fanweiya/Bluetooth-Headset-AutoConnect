@@ -3,6 +3,7 @@ use windows::core::{HSTRING, Owned, Result, w};
 
 use crate::monitor::{Device, Snapshot, Status};
 use crate::selection::Selection;
+use crate::update;
 
 pub const CONNECT: usize = 1;
 pub const PAUSE: usize = 2;
@@ -11,6 +12,10 @@ pub const BLUETOOTH: usize = 4;
 pub const SOUND: usize = 5;
 pub const EXIT: usize = 6;
 pub const REFRESH: usize = 7;
+pub const CHECK_UPDATE: usize = 8;
+pub const AUTO_UPDATE: usize = 9;
+pub const PROJECT: usize = 10;
+pub const ACCELERATE: usize = 11;
 const FIRST_DEVICE: usize = 100;
 
 #[derive(Clone, Default)]
@@ -54,13 +59,13 @@ impl View {
     pub fn title(&self) -> String {
         let count = self.selected.len();
         if self.paused {
-            return format!("FansTray · 已暂停自动连接 · 已选 {count} 副");
+            return format!("蓝牙耳机自动连接 · 已暂停自动连接 · 已选 {count} 副");
         }
         if let Some(issue) = self.snapshot.problem {
-            return format!("FansTray · {}", issue.label(false));
+            return format!("蓝牙耳机自动连接 · {}", issue.label(false));
         }
         if count == 0 {
-            return "FansTray · 右键选择自动连接的耳机".into();
+            return "蓝牙耳机自动连接 · 右键选择自动连接的耳机".into();
         }
         if count == 1
             && let Some(d) = self
@@ -69,10 +74,14 @@ impl View {
                 .iter()
                 .find(|d| self.selected.contains(&d.address))
         {
-            return format!("FansTray · {} · {}", self.name(d), d.status.label(true));
+            return format!(
+                "蓝牙耳机自动连接 · {} · {}",
+                self.name(d),
+                d.status.label(true)
+            );
         }
         format!(
-            "FansTray · 已选 {count} 副 · 已连接 {} 副",
+            "蓝牙耳机自动连接 · 已选 {count} 副 · 已连接 {} 副",
             self.connected()
         )
     }
@@ -104,7 +113,7 @@ impl View {
         name
     }
 
-    pub fn build_menu(&self, startup: bool) -> Result<Popup> {
+    pub fn build_menu(&self, startup: bool, update: &update::Menu) -> Result<Popup> {
         let mut popup = Popup {
             handle: unsafe { Owned::new(CreatePopupMenu()?) },
             addresses: Vec::new(),
@@ -156,6 +165,26 @@ impl View {
             AppendMenuW(menu, MF_STRING, BLUETOOTH, w!("蓝牙设置…"))?;
             AppendMenuW(menu, MF_STRING, SOUND, w!("声音设置…"))?;
             AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+            AppendMenuW(
+                menu,
+                if update.busy { MF_GRAYED } else { MF_STRING },
+                CHECK_UPDATE,
+                &HSTRING::from(&update.label),
+            )?;
+            AppendMenuW(
+                menu,
+                checked(update.automatic),
+                AUTO_UPDATE,
+                w!("启动时检查更新"),
+            )?;
+            AppendMenuW(
+                menu,
+                checked(update.accelerated),
+                ACCELERATE,
+                w!("加速下载更新"),
+            )?;
+            AppendMenuW(menu, MF_STRING, PROJECT, w!("GitHub 项目主页"))?;
+            AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             AppendMenuW(menu, MF_STRING, EXIT, w!("退出"))?;
         }
         Ok(popup)
@@ -178,6 +207,15 @@ fn checked(value: bool) -> MENU_ITEM_FLAGS {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn update_menu(busy: bool) -> update::Menu {
+        update::Menu {
+            label: "检查更新…".into(),
+            busy,
+            automatic: true,
+            accelerated: true,
+        }
+    }
 
     fn sample() -> View {
         let device = |address, name: &str, status| Device {
@@ -202,7 +240,7 @@ mod tests {
     #[test]
     fn menu_has_independent_checkboxes_and_stable_ids() -> Result<()> {
         let mut view = sample();
-        let popup = view.build_menu(true)?;
+        let popup = view.build_menu(true, &update_menu(false))?;
         view.snapshot.devices.reverse();
         for i in 0..3 {
             let cmd = FIRST_DEVICE + i;
@@ -225,11 +263,15 @@ mod tests {
         let mut view = sample();
         view.paused = true;
         assert!(view.watching().is_empty());
-        let menu = view.build_menu(false)?;
+        let menu = view.build_menu(false, &update_menu(true))?;
         let flags = |id: usize| unsafe { GetMenuState(*menu.handle, id as u32, MF_BYCOMMAND) };
         assert_ne!(flags(CONNECT) & MF_GRAYED.0, 0);
         assert_ne!(flags(FIRST_DEVICE) & MF_CHECKED.0, 0);
         assert_eq!(flags(STARTUP) & MF_CHECKED.0, 0);
+        assert_ne!(flags(AUTO_UPDATE) & MF_CHECKED.0, 0);
+        assert_ne!(flags(ACCELERATE) & MF_CHECKED.0, 0);
+        assert_ne!(flags(CHECK_UPDATE) & MF_GRAYED.0, 0);
+        assert_eq!(flags(EXIT) & MF_GRAYED.0, 0);
         view.paused = false;
         assert_eq!(view.watching(), Selection::from([6, 8]));
         Ok(())

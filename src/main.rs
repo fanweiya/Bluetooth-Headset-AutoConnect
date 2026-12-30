@@ -6,43 +6,59 @@ mod monitor;
 mod selection;
 mod startup;
 mod tray;
+mod update;
 
+use std::time::{Duration, Instant};
 use windows::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+    Foundation::{E_FAIL, ERROR_ALREADY_EXISTS, GetLastError},
     System::Threading::CreateMutexW,
     UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
 };
-use windows::core::{HSTRING, Owned, Result, w};
+use windows::core::{Error, HSTRING, Owned, Result, w};
 
 fn show_error(message: &str) {
     unsafe {
         let _ = MessageBoxW(
             None,
             &HSTRING::from(message),
-            w!("FansTray"),
+            w!("蓝牙耳机自动连接"),
             MB_OK | MB_ICONERROR,
         );
     }
 }
 
 fn start() -> Result<()> {
-    let _instance = unsafe {
-        Owned::new(CreateMutexW(
-            None,
-            false,
-            w!("Local\\FansTray.Stereo.Monitor"),
-        )?)
-    };
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return Ok(());
+    let mode = std::env::args_os().nth(1).unwrap_or_default();
+    if mode == "--exit" {
+        return tray::request_exit();
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--enable-startup")
-    {
+    let start = Instant::now();
+    let _instance = loop {
+        let mutex = unsafe {
+            Owned::new(CreateMutexW(
+                None,
+                false,
+                w!("Local\\FansTray.Stereo.Monitor"),
+            )?)
+        };
+        if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            break mutex;
+        }
+        if mode != "--after-update" {
+            return Ok(());
+        }
+        // Let the previous instance finish its normal tray and audio cleanup.
+        drop(mutex);
+        if start.elapsed() >= Duration::from_secs(30) {
+            return Err(Error::new(E_FAIL, "旧版本尚未退出，请稍后重新启动程序。"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let migrated = startup::migrate()?;
+    if mode == "--enable-startup" && !migrated {
         startup::set_enabled(true)?;
     }
-    tray::run()
+    tray::run(migrated, mode == "--check-update")
 }
 
 fn main() {

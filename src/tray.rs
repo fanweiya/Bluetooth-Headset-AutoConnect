@@ -11,7 +11,7 @@ use windows::core::{Error, HSTRING, PCWSTR, Result, w};
 
 use crate::menu::{self, View};
 use crate::monitor::{self, Command, Snapshot, Status};
-use crate::{selection, show_error, startup};
+use crate::{selection, show_error, startup, update};
 
 const CLASS: PCWSTR = w!("FansTray.NotificationWindow");
 const ICON_EVENT: u32 = WM_APP + 1;
@@ -30,21 +30,31 @@ struct Tray {
     menu_open: Cell<bool>,
     commands: Sender<Command>,
     updates: Receiver<Snapshot>,
+    updater: update::Updater,
     icons: [HICON; 3],
 }
 
-pub fn run() -> Result<()> {
+pub fn request_exit() -> Result<()> {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn run(migrated: bool, check_now: bool) -> Result<()> {
     // Windows shell operations and their callbacks require a live STA on this thread.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
     }
-    let result = run_window();
+    let result = run_window(migrated, check_now);
     unsafe { CoUninitialize() };
     result
 }
 
-fn run_window() -> Result<()> {
+fn run_window(migrated: bool, check_now: bool) -> Result<()> {
     let saved = selection::load()?;
     let (commands, requests) = mpsc::channel();
     let (out, updates) = mpsc::channel();
@@ -61,10 +71,11 @@ fn run_window() -> Result<()> {
             selected: saved.clone().unwrap_or_default(),
             paused: false,
         }),
-        first_run: Cell::new(saved.is_none()),
+        first_run: Cell::new(migrated && saved.is_none()),
         menu_open: Cell::new(false),
         commands,
         updates,
+        updater: update::Updater::new(window),
         icons: [
             load_icon(instance, 2)?,
             load_icon(instance, 3)?,
@@ -92,6 +103,9 @@ fn run_window() -> Result<()> {
     TRAY.with_borrow_mut(|slot| *slot = Some(tray.clone()));
     tray.update_icon(NIM_ADD);
     tray.apply_selection();
+    if check_now || update::AUTO.enabled() {
+        let _ = tray.updater.check(check_now);
+    }
     let result = pump_messages();
 
     // Exit only after the popup and the window callback have unwound. Join the
@@ -127,7 +141,7 @@ fn create_window(instance: HINSTANCE) -> Result<HWND> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
             CLASS,
-            w!("FansTray"),
+            w!("蓝牙耳机自动连接"),
             WS_OVERLAPPED,
             0,
             0,
@@ -183,6 +197,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
 impl Tray {
     fn handle(&self, msg: u32, w: WPARAM, l: LPARAM) -> bool {
         match msg {
+            update::READY => {
+                if self.updater.finish() {
+                    self.quit();
+                } else {
+                    self.update_icon(NIM_MODIFY);
+                }
+            }
             STATUS_EVENT => {
                 if let Some(snapshot) = self.updates.try_iter().last() {
                     self.receive(snapshot);
@@ -204,16 +225,20 @@ impl Tray {
                 let _ = self.commands.send(Command::Connect);
                 return false;
             }
-            WM_CLOSE => unsafe {
-                if self.menu_open.get() {
-                    let _ = EndMenu();
-                }
-                PostQuitMessage(0);
-            },
+            WM_CLOSE => self.quit(),
             other if other != 0 && other == self.taskbar_created => self.update_icon(NIM_ADD),
             _ => return false,
         }
         true
+    }
+
+    fn quit(&self) {
+        unsafe {
+            if self.menu_open.get() {
+                let _ = EndMenu();
+            }
+            PostQuitMessage(0);
+        }
     }
 
     fn receive(&self, snapshot: Snapshot) {
@@ -251,7 +276,7 @@ impl Tray {
     fn update_icon(&self, operation: NOTIFY_ICON_MESSAGE) {
         let (title, icon) = {
             let view = self.view.borrow();
-            (view.title(), self.icons[view.icon()])
+            (view.title() + &self.updater.hint(), self.icons[view.icon()])
         };
         let mut data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -294,7 +319,7 @@ impl Tray {
         loop {
             let startup = startup::enabled();
             let view = self.view.borrow().clone();
-            let popup = view.build_menu(startup)?;
+            let popup = view.build_menu(startup, &self.updater.menu())?;
             let flags =
                 TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RIGHTALIGN;
             let id = unsafe {
@@ -331,8 +356,12 @@ impl Tray {
                 self.update_icon(NIM_MODIFY);
             }
             menu::STARTUP => startup::set_enabled(!startup_enabled)?,
-            menu::BLUETOOTH => self.settings(w!("ms-settings:bluetooth")),
-            menu::SOUND => self.settings(w!("ms-settings:sound")),
+            menu::CHECK_UPDATE => self.updater.check(true)?,
+            menu::AUTO_UPDATE => update::AUTO.toggle()?,
+            menu::ACCELERATE => update::ACCELERATE.toggle()?,
+            menu::PROJECT => self.open_uri(&HSTRING::from(env!("CARGO_PKG_REPOSITORY"))),
+            menu::BLUETOOTH => self.open_uri(w!("ms-settings:bluetooth")),
+            menu::SOUND => self.open_uri(w!("ms-settings:sound")),
             menu::EXIT => unsafe {
                 PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0))?;
             },
@@ -341,7 +370,7 @@ impl Tray {
         Ok(())
     }
 
-    fn settings(&self, uri: PCWSTR) {
+    fn open_uri(&self, uri: impl windows::core::Param<PCWSTR>) {
         let result = unsafe {
             ShellExecuteW(
                 Some(self.window),
@@ -353,7 +382,7 @@ impl Tray {
             )
         };
         if result.0 as usize <= 32 {
-            show_error("无法打开 Windows 设置。");
+            show_error("无法打开链接或系统设置。");
         }
     }
 }
