@@ -23,7 +23,7 @@ cargo build --release --locked
 
 输出 `target\release\BluetoothHeadsetAutoConnect.exe`。发布流程见 README「开发与发布」：推版本标签后手动触发 Actions 工作流，只推标签不发布。
 
-**CI 状态（仅手动发布，无 push CI）**：本仓唯一工作流 release.yml 只在 workflow_dispatch 手动触发时跑（输入已推送的正式版本标签），push / PR 不触发任何 CI；GitHub Actions 为 $0 budget 时手动发布也可能被计费拒绝，发布前先确认。日常验证以本地 fmt/clippy/test/build 为准（见上）。
+**CI 与发布** 由 ci.yml 检查主分支推送及拉取请求，由 release.yml 在 main 上按标签手动打包。两者优先使用 GitHub 托管 Windows，只有主分支任务在启动前明确耗尽额度才允许 ci240-winpub-bt 构建。拉取请求仅使用托管 Runner。发布在托管 Ubuntu 上执行。
 
 ## 成功标准
 
