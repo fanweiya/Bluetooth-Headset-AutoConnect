@@ -3,3 +3,5 @@
 *.zip
 *.bak
 *.tmp
+/.agents/lock-*.json
+/.verification/

@@ -7,23 +7,42 @@ on:
         description: 已推送的正式版本标签（例如 v2.1.0）
         type: string
         required: true
+      verify_only:
+        description: 仅检查并打包，跳过发布
+        type: boolean
+        default: false
 
-permissions:
-  contents: write
+permissions: {}
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+  EXE: BluetoothHeadsetAutoConnect.exe
 
 jobs:
-  release:
-    if: github.ref == 'refs/heads/main'
+  build:
+    if: github.repository == 'fanweiya/Bluetooth-Headset-AutoConnect' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    continue-on-error: true
     runs-on: windows-2025
-    timeout-minutes: 20
-    env:
-      TAG: ${{ inputs.tag }}
-      EXE: BluetoothHeadsetAutoConnect.exe
-    steps:
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps: &release-steps
+      - name: Recheck the hosted refusal before checkout
+        if: runner.environment == 'self-hosted'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: C:\ci-tools\verify-billing.ps1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Prepare Rust for Windows x64
+        shell: pwsh
+        run: ./.github/scripts/rust.ps1
 
       - name: 核对标签和源码
         run: |
@@ -45,15 +64,12 @@ jobs:
             "--remap-path-prefix=$PWD=src"
             '-Clink-arg=/Brepro'
           ) -join [char]31
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
-          cargo +stable fmt --all -- --check
-          cargo +stable clippy --release --locked --all-targets -- -D warnings
-          cargo +stable test --release --locked
-          cargo +stable build --release --locked
+          cargo fmt --all -- --check
+          cargo clippy --release --locked --all-targets -- -D warnings
+          cargo test --release --locked
+          cargo build --release --locked
 
-      - name: 核对文件版本并发布
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: 核对文件版本和生成摘要
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $exe = Get-Item -LiteralPath "target\release\$env:EXE"
@@ -74,4 +90,62 @@ jobs:
             ''
             ('`' + $sha + '`')
           ) | Set-Content -Encoding utf8NoBOM release-notes.md
-          gh release create $env:TAG $exe.FullName "$env:EXE.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --latest --title "蓝牙耳机自动连接 $env:TAG · Windows x64" --notes-file release-notes.md
+          New-Item -ItemType Directory -Path package | Out-Null
+          Copy-Item -LiteralPath $exe.FullName,"$env:EXE.sha256",'release-notes.md' -Destination package
+          git rev-parse HEAD | Set-Content -Encoding ascii package/commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-${{ github.sha }}-${{ github.run_attempt }}
+          path: package/*
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    name: Verify Windows
+    needs: build
+    if: >-
+      !cancelled() && github.repository == 'fanweiya/Bluetooth-Headset-AutoConnect' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      checks: read
+    uses: ./.github/workflows/windows-result.yml
+
+  release240:
+    name: Build release on 240
+    needs: verify
+    if: needs.verify.outputs.route == 'ci240' && github.repository == 'fanweiya/Bluetooth-Headset-AutoConnect' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ci240-winpub-bt
+    timeout-minutes: 55
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    steps: *release-steps
+
+  publish:
+    needs: [build, verify, release240]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.verify_only &&
+      needs.verify.result == 'success' &&
+      ((needs.verify.outputs.route == 'hosted' && needs.build.result == 'success' && needs.release240.result == 'skipped') ||
+       (needs.verify.outputs.route == 'ci240' && needs.release240.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-${{ github.sha }}-${{ github.run_attempt }}
+          path: package
+      - name: 发布已核对的构建产物
+        working-directory: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$(tr -d '\r\n' < commit.txt)"
+          test "$(sha256sum "$EXE")" = "$(tr -d '\r\n' < "$EXE.sha256")"
+          gh release create "$TAG" "$EXE" "$EXE.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "蓝牙耳机自动连接 $TAG · Windows x64" --notes-file release-notes.md

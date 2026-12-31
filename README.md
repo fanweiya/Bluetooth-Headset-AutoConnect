@@ -75,6 +75,8 @@ cargo build --release --locked
 
 发布时更新 `Cargo.toml`、`Cargo.lock` 和 [更新记录](CHANGELOG.md)，完成上面的检查后提交。推送与文件版本一致的 `v主版本.次版本.修订号` 标签，然后在 [Actions → 发布 Windows 版](https://github.com/fanweiya/Bluetooth-Headset-AutoConnect/actions/workflows/release.yml) 中点击 **Run workflow**，选择 `main` 并填写标签。工作流会验证版本、运行测试、编译并发布 EXE 和校验文件。只推送标签不会发布更新。
 
+勾选 `verify_only` 可以只测试打包。常规检查和正式打包优先使用 GitHub 托管 Windows，仅在 GitHub 明确提示额度耗尽且任务尚未启动时，才允许 240 的专用 Runner 构建。拉取请求始终在 GitHub 上运行。发布权限只授予独立的 GitHub 托管发布任务。
+
 也可手动创建正式 Release，上传原名的 EXE 文件并设置为最新版本。发布后可逐条验证下载和校验。
 
 ```powershell
