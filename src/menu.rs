@@ -130,13 +130,14 @@ impl View {
             }
         }
         for d in &self.snapshot.devices {
-            let watching = !self.paused && self.selected.contains(&d.address);
+            let selected = self.selected.contains(&d.address);
+            let watching = !self.paused && selected;
             let label = format!(
                 "{}\t{}",
                 self.name(d).replace('&', "&&"),
                 d.status.label(watching)
             );
-            popup.add_device(d.address, &label, self.selected.contains(&d.address))?;
+            popup.add_device(d.address, &label, selected)?;
         }
         // Missing devices can still be unchecked while their adapter is unavailable.
         for &id in &self.selected {

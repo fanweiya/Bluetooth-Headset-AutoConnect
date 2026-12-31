@@ -1,6 +1,6 @@
 [package]
 name = "bluetooth-headset-autoconnect"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2024"
 repository = "https://github.com/fanweiya/Bluetooth-Headset-AutoConnect"
 description = "多设备蓝牙耳机自动连接"

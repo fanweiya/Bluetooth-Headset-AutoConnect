@@ -68,6 +68,8 @@ pub enum Command {
 struct Schedule {
     selected: Selection,
     attempts: BTreeMap<u64, (Instant, Option<Status>)>,
+    // 全局错峰时刻独立保存：取消某台设备只清它的条目，不提前放行下一台。
+    radio_ready_at: Option<Instant>,
 }
 
 impl Schedule {
@@ -83,11 +85,7 @@ impl Schedule {
         self.attempts
             .retain(|id, _| devices.iter().any(|d| d.address == *id && eligible(d)));
         // A burst of checkbox commands must not start multiple radio requests at once.
-        if self
-            .attempts
-            .values()
-            .any(|(due, _)| due.saturating_duration_since(now) > RETRY - POLL)
-        {
+        if self.radio_ready_at.is_some_and(|ready| now < ready) {
             return None;
         }
         devices
@@ -100,6 +98,16 @@ impl Schedule {
             })
             .min_by_key(|d| self.attempts.get(&d.address).map(|(due, _)| *due))
             .map(|d| d.address)
+    }
+
+    fn record(&mut self, id: u64, now: Instant, error: Option<Status>) {
+        self.attempts.insert(id, (now + RETRY, error));
+        self.radio_ready_at = Some(now + POLL);
+    }
+
+    fn reset(&mut self) {
+        self.attempts.clear();
+        self.radio_ready_at = None;
     }
 
     fn poll(&mut self, headsets: &[Headset]) -> Snapshot {
@@ -116,7 +124,7 @@ impl Schedule {
             && let Some(device) = headsets.iter().find(|d| d.address == id)
         {
             let error = device.reconnect().err().map(Status::from);
-            self.attempts.insert(id, (now + RETRY, error));
+            self.record(id, now, error);
         }
         for device in &mut devices {
             if let Some((_, Some(error))) = self.attempts.get(&device.address) {
@@ -181,7 +189,7 @@ fn watch(commands: Receiver<Command>, notify: impl Fn(Snapshot)) {
                 Command::Watch(ids) => schedule.watch(ids),
                 Command::Refresh => refresh_at = Instant::now(),
                 Command::Connect => {
-                    schedule.attempts.clear();
+                    schedule.reset();
                     refresh_at = Instant::now();
                 }
             }
@@ -214,10 +222,10 @@ mod tests {
         ];
         let t = Instant::now();
         assert_eq!(s.next(&devices, t), Some(1));
-        s.attempts.insert(1, (t + RETRY, Some(Status::NoOutput)));
+        s.record(1, t, Some(Status::NoOutput));
         assert_eq!(s.next(&devices, t + Duration::from_millis(50)), None);
         assert_eq!(s.next(&devices, t + POLL), Some(2));
-        s.attempts.insert(2, (t + POLL + RETRY, None));
+        s.record(2, t + POLL, None);
         assert_eq!(s.next(&devices, t + POLL * 2), None);
         assert_eq!(s.next(&devices, t + RETRY), Some(1));
         devices[0].status = Status::Connected;
@@ -237,7 +245,7 @@ mod tests {
             let now = start + POLL * tick;
             if let Some(id) = s.next(&devices, now) {
                 attempts[id as usize - 1] += 1;
-                s.attempts.insert(id, (now + RETRY, None));
+                s.record(id, now, None);
             }
         }
         assert_eq!(attempts, [360, 360, 360, 0]);
@@ -250,11 +258,26 @@ mod tests {
         let t = Instant::now();
         s.watch(Selection::from([2]));
         assert_eq!(s.next(&devices, t), Some(2));
-        s.attempts.insert(2, (t + RETRY, None));
+        s.record(2, t, None);
         s.watch(Selection::new());
         assert!(s.attempts.is_empty());
         assert_eq!(s.next(&devices, t + RETRY), None);
         s.watch(Selection::from([1]));
         assert_eq!(s.next(&devices, t + RETRY), Some(1));
+    }
+
+    #[test]
+    fn cancelling_one_headset_keeps_radio_stagger() {
+        let mut s = Schedule::default();
+        s.watch(Selection::from([1, 2]));
+        let devices = vec![device(1, Status::Offline), device(2, Status::Offline)];
+        let t = Instant::now();
+        assert_eq!(s.next(&devices, t), Some(1));
+        s.record(1, t, None);
+        // 取消 A 后全局错峰仍在，B 不得提前发起。
+        s.watch(Selection::from([2]));
+        assert_eq!(s.next(&devices, t + Duration::from_millis(50)), None);
+        assert_eq!(s.next(&devices, t + Duration::from_millis(1999)), None);
+        assert_eq!(s.next(&devices, t + POLL), Some(2));
     }
 }
