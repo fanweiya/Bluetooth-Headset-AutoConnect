@@ -77,7 +77,7 @@ cargo build --release --locked
 
 勾选 `verify_only` 可以只测试打包。常规检查和正式打包优先使用 GitHub 托管 Windows，仅在 GitHub 明确提示额度耗尽且任务尚未启动时，才允许 240 的专用 Runner 构建。拉取请求始终在 GitHub 上运行。发布权限只授予独立的 GitHub 托管发布任务。
 
-也可手动创建正式 Release，上传原名的 EXE 文件并设置为最新版本。发布后可逐条验证下载和校验。
+发布后，核对正式 Release 中的 `BluetoothHeadsetAutoConnect.exe` 和同名 `.sha256` 校验文件，再运行以下命令验证下载。
 
 ```powershell
 cargo test --release --locked verify_published -- --ignored --nocapture
