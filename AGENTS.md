@@ -23,6 +23,8 @@ cargo build --release --locked
 
 输出 `target\release\BluetoothHeadsetAutoConnect.exe`。发布流程见 README「开发与发布」：推版本标签后手动触发 Actions 工作流，只推标签不发布。
 
+**CI 状态（仅手动发布，无 push CI）**：本仓唯一工作流 release.yml 只在 workflow_dispatch 手动触发时跑（输入已推送的正式版本标签），push / PR 不触发任何 CI；GitHub Actions 为 $0 budget 时手动发布也可能被计费拒绝，发布前先确认。日常验证以本地 fmt/clippy/test/build 为准（见上）。
+
 ## 成功标准
 
 已定节奏：状态检查约 2 秒、列表刷新约 20 秒、单耳机重试约 10 秒。
