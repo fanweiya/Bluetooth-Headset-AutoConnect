@@ -109,6 +109,7 @@ jobs:
     permissions:
       actions: read
       checks: read
+    continue-on-error: true
     uses: ./.github/workflows/windows-result.yml
 
   release240:
@@ -127,8 +128,7 @@ jobs:
     needs: [build, verify, release240]
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.verify_only &&
-      needs.verify.result == 'success' &&
-      ((needs.verify.outputs.route == 'hosted' && needs.build.result == 'success' && needs.release240.result == 'skipped') ||
+      ((needs.verify.outputs.route != 'ci240' && needs.build.result == 'success' && needs.release240.result == 'skipped') ||
        (needs.verify.outputs.route == 'ci240' && needs.release240.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 5

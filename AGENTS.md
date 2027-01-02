@@ -26,7 +26,7 @@ cargo build --release --locked
 ## CI 与发布
 
 - 开工前核对本地改动和其他维护者的工作，以 `origin/main` 为开发基线。发布前核对 Cargo 版本、更新日志、CI、已有标签和 Release，避免重复发布。说明或维护工具变更无需创建应用版本。
-- `ci.yml` 和 `release.yml` 优先使用 GitHub 托管 Windows。仅当同一次运行明确提示额度耗尽、尚未分配 Runner 且未执行任何步骤时，才允许 `ci240-winpub-bt` 测试和构建。拉取请求、付款异常、超时、取消、编译或测试失败均不得切换。240 不接收发布写权限。
+- `ci.yml` 和 `release.yml` 优先使用 GitHub 托管 Windows。仅当同一次运行明确提示额度耗尽、尚未分配 Runner 且未执行任何步骤时，才允许 `ci240-winpub-bt` 测试和构建。拉取请求、付款失败/卡异常、超时、取消、编译或测试失败均不得切换（spending limit/budget 耗尽属额度耗尽、切 240；付款失败/卡异常不切；判定失败/超时默认 route=hosted，不挂发布链）。240 不接收发布写权限。
 - 从 `main` 手动运行 `release.yml`，填写已推送并与源码版本匹配的 `tag`。试包务必设置 `verify_only=true`。正式发布使用 `verify_only=false`，由独立的 GitHub 托管任务上传 EXE 和校验文件。按本项目规则检查版本、大小和 SHA-256，无需配置其他项目的签名密钥。
 - 仅向 GitHub Releases 发布。下载支持 GitHub 直连、`gh-proxy.com` 和 `gh-proxy.org`，不向 R2 上传。打包其他产品时单独核验被 Git 忽略的 EXE，保留历史原件并排除旧版。
 
