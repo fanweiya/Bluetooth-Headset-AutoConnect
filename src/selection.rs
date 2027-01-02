@@ -40,6 +40,16 @@ fn decode(value: &str) -> Selection {
 }
 
 // Only a missing preference is eligible for migration. An empty saved list is intentional.
+//
+// Retirement condition (not yet met; current version is 2.1.1): this migration
+// shipped in 2.0.0 for users upgrading from the pre-selection release, and
+// there is no telemetry to measure how many installs have migrated. Delete
+// legacy(), its call site in tray.rs, and the
+// migration_only_accepts_a_unique_previous_name test in the same change that
+// bumps Cargo.toml to 3.0.0 for release -- i.e. keep it for the whole 2.x
+// line, and do not carry it into 3.x. Anyone jumping straight from a
+// pre-2.0 install to 3.0.0 then starts with an empty selection and picks
+// devices manually, which is the accepted cost of retiring it.
 pub fn legacy(devices: &[Device]) -> Selection {
     let mut matches = devices
         .iter()
