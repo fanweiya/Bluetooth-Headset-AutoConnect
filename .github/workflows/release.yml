@@ -23,6 +23,7 @@ env:
 
 jobs:
   build:
+    name: Windows release build
     if: github.repository == 'fanweiya/Bluetooth-Headset-AutoConnect' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     continue-on-error: true
     runs-on: windows-2025
